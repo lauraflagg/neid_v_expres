@@ -24,3 +24,4 @@ read_coadds_multidates-werr.ipynb
 old/sample_input.json
 corr_cens_vs_std_cens.png
 /.ipynb_checkpoints
+*.pyc
