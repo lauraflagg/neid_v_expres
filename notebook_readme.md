@@ -247,3 +247,65 @@ A pickled dictionary:
 - **Centers.** Centers include each instrument's wavelength zero point and convective blueshift, so NEID and EXPRES centers are offset. Compare changes, not absolute values.
 - **Tellurics.** The caveats in the EW notebook's section also apply here: tellurics affect the Na D and H-alpha regions.
 - **Uncertainties.** For the narrow Fe I and K I lines, which are close to Gaussian, both kinds of error are meaningful. For the strong non-Gaussian lines, use the Monte Carlo errors as the noise error; the covariance errors there mostly measure model mismatch.
+
+---
+
+## `read_coadds_multidates-werr-streamlines-modules.ipynb`
+
+The version of the streamlines notebook that uses the modules. It replaces `old_read_coadds_multidates-werr-streamlines.ipynb`, which has the same code inline and writes the same results to `line_fit_results_neid_expres_overlap_2024_fitrange_p15.pkl`.
+
+### Summary
+
+The notebook fits a Gaussian to every line of an RV line list in the NEID and EXPRES coadds on each date with data from both, in every order where the line lies away from the order edges.
+
+Main steps:
+
+1. Read the coadds and find the dates with data from both spectrographs, with `coadds.open_coadds` and `coadds.find_overlap_dates`. Each date's spectra are read with `coadds.get_spectra`, keeping **all** NEID orders (`neid_starting_idx=0`), unlike the EW and Gaussian-fit notebooks.
+2. Read the line list and `wavelength_centers.csv`.
+3. For each date (`get_fit_results`, defined in the notebook):
+   - `bulk_line_fitting.select_lines` keeps the lines inside the wavelength range common to both spectrographs that are more than `dist_from_edge` pixels from the edges of at least one order in each spectrograph.
+   - `bulk_line_fitting.fit_lines` fits each of those lines in each order where it is more than `dist_from_edge` pixels from the edges, separately for NEID and EXPRES. The fit uses lmfit, in velocity relative to the line-list wavelength, over ±`fit_range` Å, with NaN-flux pixels excluded and weights 1/err².
+   - The model (`gaussian_w_slope`) is a Gaussian with area `amp` (bounded ≤ 0) plus a linear baseline `bas + slope·v`. The center `cen` is bounded to ±2 km/s.
+   - The fit is done twice. The first fit is on the raw flux. Then the flux is divided by that fit's baseline and slope, and the second fit is on the detrended flux, starting from the first fit's width.
+4. Save the results to `line_fit_results_neid_expres_overlap_2024_fitrange_p15_v2.pkl`.
+
+Settings at the time of writing: `fit_range=0.15` Å, `dist_from_edge=800` pixels, lines restricted to the common range of the two spectrographs. Settings aren't saved in the output.
+
+### Input files
+
+- **`coadds_outputs_2024.h5`**: daily solar coadds; see the EW notebook's section for the format.
+- **The RV line list**, `../../RvLineList_allowBlends=0_..._VACUUM.csv` (two directories up; the full name is in the notebook). The notebook uses the columns `lambda` (vacuum Å), `depth` (fractional line depth, used for the initial amplitude) and `line_id`.
+- **`wavelength_centers.csv`**: columns `order`, `NEID_wl_center`, `EXPRES_wl_center` (Å). Used to give each fitted order an `order_number` that is the same for NEID and EXPRES.
+- **`coadds.py`, `bulk_line_fitting.py`** (this directory): imported for the data loading and the fits.
+
+### Output files
+
+#### `line_fit_results_neid_expres_overlap_2024_fitrange_p15_v2.pkl`
+
+Written into this directory and overwritten on each run. Load with `pickle.load`; this needs numpy (and astropy installed, for some value types). It holds a list with one dict per date, in date-key order:
+
+- `'index'`: the date key (`'0000'`, …) in the coadds file.
+- `'overlap_mid'`: mid-time of the NEID–EXPRES overlap, ISO string (UTC).
+- `'NEID_fits'`, `'EXPRES_fits'`: lists with one dict per (line, order) fit. A line can appear more than once per date if it lies in more than one order, and lines whose fits failed are missing, so the lists can differ in length between spectrographs and dates. Match fits by `line_string` (or `line_wl` and `order_number`).
+
+Keys of each fit dict (velocities in km/s; "refit" means the second fit, on the detrended flux):
+
+- `line_wl`: line-list wavelength (vacuum Å); `line_id`, `line_depth`: from the line list.
+- `order`: order index in the file. For NEID this counts all orders, so it is **not** the same index as EXPRES; use `order_number` to compare orders.
+- `order_number`: the `order` value in `wavelength_centers.csv` whose center is closest to this order's median wavelength (the same for both spectrographs).
+- `line_string`: `f'{line_wl}_{order_number}'`.
+- `cen_wl_order`: median wavelength of the order (Å).
+- `amp`, `cen`, `wid`, `bas`, `slope`: refit parameters. `amp` is the Gaussian's area in velocity (detrended flux × km/s), ≤ 0 for absorption; `cen` is the center offset from `line_wl` (km/s, within ±2); `wid` is sigma (km/s); `bas` and `slope` are the detrended baseline (near 1) and its slope (per km/s).
+- `bas0`, `slope0`: baseline (flux units) and slope (flux per km/s) of the first fit, on the raw flux.
+- `*_err` (`amp_err`, `cen_err`, `wid_err`, `bas_err`, `slope_err`, `bas0_err`, `slope0_err`): lmfit standard errors; `None` when lmfit couldn't estimate them.
+- `s2n`: array of per-pixel S/N (flux/err) in the fit window.
+- `chi2`, `bic`, `r`: chi-square, BIC and R² of the refit.
+- `line_center_index`: pixel index in the order closest to `line_wl`.
+
+### Caveats for anyone using the outputs
+
+- **Refit weights.** The refit on the detrended flux uses weights from the original, not detrended, errors (as in the original notebook). The flux is divided by a baseline of roughly the flux level, so the refit's weights are not 1/err² of the data it fits. Across the narrow window the baseline changes little, so the relative weights, and so the parameter values, are nearly the same as with the detrended errors. But the refit's `chi2` and `bic` aren't on the usual scale. lmfit's default rescaling of the covariance by the reduced chi-square largely compensates in the `*_err` values.
+- **Bounds.** `cen` is bounded to ±2 km/s and `amp` to ≤ 0, so some fits may sit at a bound; check before using them.
+- **Centers.** Centers include each instrument's wavelength zero point and convective blueshift; compare changes, not absolute values.
+- **Not continuum-normalized.** The baseline is fitted only within ±`fit_range`, so blends and wings within the window affect it.
+- The set of dates, lines and fits can change if the coadds file or the line list changes.
