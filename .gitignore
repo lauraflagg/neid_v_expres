@@ -25,3 +25,5 @@ old/sample_input.json
 corr_cens_vs_std_cens.png
 /.ipynb_checkpoints
 *.pyc
+output_pdfs/read_coadds_multidates-werr-gaussfit_20261211_171757.pdf
+output_pdfs/read_coadds_multidates-werr-h-alpha_20261211_163324.pdf
